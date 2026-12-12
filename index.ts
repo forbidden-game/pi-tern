@@ -8,6 +8,7 @@ import { registerLinks } from './src/links.ts';
 import { SessionFiles } from './src/files.ts';
 import { Navigation, ternOpener } from './src/navigation.ts';
 import { pickFile } from './src/picker.ts';
+import { ReadingPosition } from './src/viewport.ts';
 
 export default function piTern(pi: ExtensionAPI) {
   const { TERN_PANE, TERN_EXE, TERM_PROGRAM } = process.env;
@@ -16,6 +17,7 @@ export default function piTern(pi: ExtensionAPI) {
   const lifetime = new AbortController();
   let files: SessionFiles;
   let nav: Navigation | undefined;
+  let position: ReadingPosition | undefined;
   let picking = false;
   let channel: Channel | undefined;
   let desktopLinks = false;
@@ -26,7 +28,14 @@ export default function piTern(pi: ExtensionAPI) {
     if (ctx.mode !== 'tui') return;
     files = new SessionFiles(ctx.cwd);
     files.restore(ctx.sessionManager.getBranch());
-    nav = new Navigation(ternOpener(pi, TERN_EXE, lifetime.signal), msg => ctx.ui.notify(msg, 'warning'));
+    ctx.ui.setWidget('pi-tern:position', tui => (position = new ReadingPosition(tui)));
+    const open = ternOpener(pi, TERN_EXE, lifetime.signal);
+    nav = new Navigation(async (ref, intent) => {
+      position?.capture(href(ref), pi.getSettings().fullscreenScrollbar === 'always');
+      try { await open(ref, intent); }
+      catch (err) { position?.cancel(); throw err; }
+      position?.settle();
+    }, msg => ctx.ui.notify(msg, 'warning'));
     const runtime = process.env.XDG_RUNTIME_DIR;
     if (process.platform !== 'linux' || !runtime) return;
     try {
@@ -42,6 +51,7 @@ export default function piTern(pi: ExtensionAPI) {
   });
   pi.on('session_tree', (_, ctx) => {
     if (!nav) return;
+    position?.cancel();
     nav.resetBranch();
     channel?.clear();
     files.restore(ctx.sessionManager.getBranch());
@@ -54,6 +64,7 @@ export default function piTern(pi: ExtensionAPI) {
     for (const part of message.content) if (part.type === 'text') files.mentions(part.text);
   });
   pi.on('session_shutdown', () => {
+    position?.cancel();
     channel?.close();
     nav?.dispose();
     nav = undefined;
