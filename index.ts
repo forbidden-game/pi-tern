@@ -1,5 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { parseRef } from './src/file.ts';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Channel } from './src/channel.ts';
+import { fileLink, parseRef, type FileRef } from './src/file.ts';
+import { registerLinks } from './src/links.ts';
 import { SessionFiles } from './src/files.ts';
 import { Navigation, ternOpener } from './src/navigation.ts';
 import { pickFile } from './src/picker.ts';
@@ -12,16 +17,33 @@ export default function piTern(pi: ExtensionAPI) {
   let files: SessionFiles;
   let nav: Navigation | undefined;
   let picking = false;
+  let channel: Channel | undefined;
+  let desktopLinks = false;
+  const href = (ref: FileRef) => desktopLinks && channel ? channel.link(ref) : fileLink(ref);
+  registerLinks(pi, () => nav && { files, href, go: (ref, action) => nav?.go(ref, action) });
 
-  pi.on('session_start', (_, ctx) => {
+  pi.on('session_start', async (_, ctx) => {
     if (ctx.mode !== 'tui') return;
     files = new SessionFiles(ctx.cwd);
     files.restore(ctx.sessionManager.getBranch());
     nav = new Navigation(ternOpener(pi, TERN_EXE, lifetime.signal), msg => ctx.ui.notify(msg, 'warning'));
+    const runtime = process.env.XDG_RUNTIME_DIR;
+    if (process.platform !== 'linux' || !runtime) return;
+    try {
+      channel = new Channel(TERN_PANE, ref => nav?.go(ref, 'preview'), text => ctx.ui.pasteToEditor(text));
+      await channel.listen(runtime);
+      const data = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
+      const mode = process.argv.indexOf('--tui-mode');
+      const fullscreen = (mode < 0 ? pi.getSettings().tuiMode : process.argv[mode + 1]) !== 'regular';
+      desktopLinks = fullscreen && existsSync(join(data, 'applications/pi-tern.desktop'));
+    } catch (err) {
+      ctx.ui.notify(`Pi × Tern 仅启用文件导航：${(err as Error).message}`, 'warning');
+    }
   });
   pi.on('session_tree', (_, ctx) => {
     if (!nav) return;
     nav.cancelPreview();
+    channel?.clear();
     files.restore(ctx.sessionManager.getBranch());
   });
   pi.on('tool_result', event => {
@@ -32,6 +54,7 @@ export default function piTern(pi: ExtensionAPI) {
     for (const part of message.content) if (part.type === 'text') files.mentions(part.text);
   });
   pi.on('session_shutdown', () => {
+    channel?.close();
     nav?.dispose();
     nav = undefined;
     lifetime.abort();
