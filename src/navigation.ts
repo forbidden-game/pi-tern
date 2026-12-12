@@ -1,14 +1,13 @@
-import { stat } from 'node:fs/promises';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { location, type FileRef } from './file.ts';
+import { isRegularFile, location, type FileRef } from './file.ts';
 
 export type Intent = 'preview' | 'open' | 'split';
 export type Navigate = (ref: FileRef, intent: Intent) => void;
 
 export function ternOpener(pi: Pick<ExtensionAPI, 'exec'>, executable: string, signal: AbortSignal) {
   return async (file: FileRef, intent: Intent) => {
-    const info = await stat(file.path).catch(() => undefined);
-    if (!info?.isFile()) throw new Error(`文件不可用：${file.path}`);
+    // A file can disappear after the picker took its snapshot.
+    if (!await isRegularFile(file.path)) throw new Error(`文件不可用：${file.path}`);
     // Tern treats this suffix as a position, even when it belongs to the filename.
     if (/:\d+$/.test(file.path)) throw new Error('Tern 无法区分以 :数字 结尾的文件名和行号');
     signal.throwIfAborted();
@@ -75,7 +74,7 @@ export class Navigation {
         history.set(key, ref);
         if (history.size > 64) history.delete(history.keys().next().value!);
       } catch (err) {
-        if (!this.stopped && history === this.history && (!this.queue.length || intent !== 'preview')) this.report((err as Error).message);
+        if (!this.stopped && history === this.history && intent !== 'preview') this.report((err as Error).message);
       }
     }
     this.busy = false;

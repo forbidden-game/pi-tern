@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,6 +8,25 @@ export interface FileRef {
   line?: number;
   column?: number;
   endLine?: number;
+}
+
+export async function isRegularFile(path: string): Promise<boolean> {
+  const info = await stat(path).catch(() => undefined);
+  return info?.isFile() ?? false;
+}
+
+// One check per distinct path, not per view or keystroke. Bound the number of
+// outstanding stat requests when browsing a long session.
+export async function existingPaths(refs: readonly FileRef[]) {
+  const paths = [...new Set(refs.map(ref => ref.path))];
+  const existing = new Set<string>();
+  const batchSize = 64;
+  for (let i = 0; i < paths.length; i += batchSize) {
+    await Promise.all(paths.slice(i, i + batchSize).map(async path => {
+      if (await isRegularFile(path)) existing.add(path);
+    }));
+  }
+  return existing;
 }
 
 export function position(value: unknown): number | undefined {

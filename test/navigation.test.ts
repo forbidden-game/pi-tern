@@ -36,6 +36,26 @@ test('rapid changes supersede old previews, not explicit opens', async () => {
   assert.deepEqual(calls, ['first','keep','last']);
 });
 
+test('preview failures stay silent even when the last selection disappears; open and split still warn', async () => {
+  const warnings: string[] = [];
+  const attempted = Promise.withResolvers<void>();
+  const nav = new Navigation(async (_, intent) => {
+    attempted.resolve();
+    throw new Error(`missing: ${intent}`);
+  }, message => warnings.push(message));
+  const ref = { path: 'removed.ts' };
+  nav.follow(ref);
+  await attempted.promise;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(warnings, []);
+  nav.go(ref, 'open');
+  nav.go(ref, 'split');
+  nav.go(ref, 'preview');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(warnings, ['missing: open', 'missing: split']);
+  assert.deepEqual(nav.recent(), []);
+});
+
 test('recent locations omit failures, duplicates, and late completions from other branches', async () => {
   const errors: string[] = [];
   const pending = Promise.withResolvers<void>();
@@ -49,7 +69,7 @@ test('recent locations omit failures, duplicates, and late completions from othe
   nav.go(first, 'preview');
   nav.go(second, 'open');
   nav.go(first, 'open');
-  nav.go({ path: 'missing' }, 'preview');
+  nav.go({ path: 'missing' }, 'open');
   await tick();
   assert.deepEqual(nav.recent(), [first, second]);
   assert.deepEqual(errors, ['missing']);

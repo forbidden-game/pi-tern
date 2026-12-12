@@ -1,19 +1,23 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Input, fuzzyFilter, matchesKey, sliceByColumn, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
-import { displayPath, location } from './file.ts';
+import { displayPath, existingPaths, location } from './file.ts';
 import type { SessionFile } from './files.ts';
 import type { Navigation } from './navigation.ts';
 
 const labels = { edit: '修改', write: '写入', mention: '提及', read: '读取', visit: '访问' };
 
-export async function pickFile(ctx: ExtensionContext, files: SessionFile[], nav: Navigation, query = '') {
+export async function pickFile(ctx: ExtensionContext, branch: SessionFile[], nav: Navigation, query = '') {
+  const recent = nav.recent();
+  const available = await existingPaths([...branch, ...recent]);
+  const files = branch.filter(f => available.has(f.path));
+  const history = recent.filter(f => available.has(f.path));
   const views = [
     { name: '文件', files },
     { name: '改动', files: files.filter(f => f.source === 'edit' || f.source === 'write') },
-    { name: '历史', files: nav.recent().map(f => ({ ...f, source: 'visit' as const })) },
+    { name: '历史', files: history.map(f => ({ ...f, source: 'visit' as const })) },
   ].filter(view => view.files.length);
   if (!views.length) {
-    ctx.ui.notify('本分支还没有文件记录。Ctrl+F12 可搜索项目文件。', 'info');
+    ctx.ui.notify('本分支暂无可浏览的文件。Ctrl+F12 可搜索项目文件。', 'info');
     return;
   }
   const rows = views.map(view => view.files.map(file => ({ file, name: displayPath(file.path, ctx.cwd) })));
