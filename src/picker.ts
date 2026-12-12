@@ -4,18 +4,24 @@ import { displayPath, location } from './file.ts';
 import type { SessionFile } from './files.ts';
 import type { Navigation } from './navigation.ts';
 
-const labels = { edit: '修改', write: '写入', mention: '提及', read: '读取' };
+const labels = { edit: '修改', write: '写入', mention: '提及', read: '读取', visit: '访问' };
 
 export async function pickFile(ctx: ExtensionContext, files: SessionFile[], nav: Navigation, query = '') {
-  if (!files.length) {
+  const views = [
+    { name: '文件', files },
+    { name: '改动', files: files.filter(f => f.source === 'edit' || f.source === 'write') },
+    { name: '历史', files: nav.recent().map(f => ({ ...f, source: 'visit' as const })) },
+  ].filter(view => view.files.length);
+  if (!views.length) {
     ctx.ui.notify('本分支还没有文件记录。Ctrl+F12 可搜索项目文件。', 'info');
     return;
   }
-  const rows = files.map(file => ({ file, name: displayPath(file.path, ctx.cwd) }));
+  const rows = views.map(view => view.files.map(file => ({ file, name: displayPath(file.path, ctx.cwd) })));
   await ctx.ui.custom<void>((tui, theme, keys, done) => {
     const input = new Input();
     input.setValue(query);
-    const filter = () => fuzzyFilter(rows, input.getValue(), row => row.name);
+    let view = 0;
+    const filter = () => fuzzyFilter(rows[view], input.getValue(), row => row.name);
     let matches = filter();
     let selected = 0;
     let start = 0;
@@ -47,6 +53,13 @@ export async function pickFile(ctx: ExtensionContext, files: SessionFile[], nav:
         if (matchesKey(data, 'ctrl+enter')) return choose('split');
         if (keys.matches(data, 'tui.select.confirm')) return choose('open');
         if (matchesKey(data, 'space')) return choose('preview');
+        if (matchesKey(data, 'shift+tab')) {
+          nav.cancelPreview();
+          view = (view + 1) % views.length;
+          matches = filter();
+          selected = 0;
+          return tui.requestRender();
+        }
         if (matchesKey(data, 'tab')) return choose('quote');
         const before = input.getValue();
         input.handleInput(data);
@@ -70,7 +83,7 @@ export async function pickFile(ctx: ExtensionContext, files: SessionFile[], nav:
         const border = (l: string, r: string) => theme.fg('border', l + '─'.repeat(w) + r);
         const row = (s: string) => theme.fg('border', '│') + fit(s) + theme.fg('border', '│');
         const lines = [border('╭', '╮')];
-        const title = ` 文件 ${matches.length}  `;
+        const title = ` ${views[view].name} ${matches.length}  `;
         lines.push(row(theme.fg('accent', title) + input.render(Math.max(1, w - visibleWidth(title)))[0]));
         start = Math.max(0, Math.min(selected - Math.floor(height() / 2), matches.length - height()));
         for (const [i, { name, file }] of matches.slice(start, start + height()).entries()) {
@@ -84,7 +97,8 @@ export async function pickFile(ctx: ExtensionContext, files: SessionFile[], nav:
           lines.push(row(active ? theme.bg('selectedBg', fit(content)) : content));
         }
         if (!matches.length) lines.push(row(theme.fg('dim', ' 没有匹配的文件')));
-        lines.push(row(theme.fg('dim', ' ↑↓ 预览  ↵ 打开  ^↵ 分屏  Tab 引用  Esc 返回')), border('╰', '╯'));
+        const cycle = views.length > 1 ? `  ⇧Tab ${views[(view + 1) % views.length].name}` : '';
+        lines.push(row(theme.fg('dim', ` ↑↓ 预览  ↵ 打开  ^↵ 分屏  Tab 引用${cycle}  Esc 返回`)), border('╰', '╯'));
         return lines.map(line => truncateToWidth(line, width));
       },
     };

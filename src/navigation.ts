@@ -24,6 +24,7 @@ export function ternOpener(pi: Pick<ExtensionAPI, 'exec'>, executable: string, s
 // after a newer one. Only transient previews can be superseded, never an open.
 export class Navigation {
   private queue: Array<{ ref: FileRef; intent: Intent }> = [];
+  private history = new Map<string, FileRef>();
   private busy = false;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -38,6 +39,14 @@ export class Navigation {
   cancelPreview() {
     clearTimeout(this.timer);
     if (this.queue.at(-1)?.intent === 'preview') this.queue.pop();
+  }
+
+  recent() { return [...this.history.values()].reverse(); }
+
+  resetBranch() {
+    this.cancelPreview();
+    this.queue.length = 0;
+    this.history = new Map();
   }
 
   follow(ref?: FileRef) {
@@ -56,9 +65,17 @@ export class Navigation {
     this.busy = true;
     while (this.queue.length) {
       const { ref, intent } = this.queue.shift()!;
-      try { await this.launch(ref, intent); }
-      catch (err) {
-        if (!this.stopped && (!this.queue.length || intent !== 'preview')) this.report((err as Error).message);
+      const history = this.history;
+      try {
+        await this.launch(ref, intent);
+        // A branch switch may have replaced the active history while Tern opened.
+        if (this.stopped || history !== this.history) continue;
+        const key = ref.path + '\0' + location(ref, true);
+        history.delete(key);
+        history.set(key, ref);
+        if (history.size > 64) history.delete(history.keys().next().value!);
+      } catch (err) {
+        if (!this.stopped && history === this.history && (!this.queue.length || intent !== 'preview')) this.report((err as Error).message);
       }
     }
     this.busy = false;
@@ -66,7 +83,6 @@ export class Navigation {
 
   dispose() {
     this.stopped = true;
-    this.cancelPreview();
-    this.queue.length = 0;
+    this.resetBranch();
   }
 }

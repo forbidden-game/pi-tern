@@ -42,7 +42,7 @@ export default function piTern(pi: ExtensionAPI) {
   });
   pi.on('session_tree', (_, ctx) => {
     if (!nav) return;
-    nav.cancelPreview();
+    nav.resetBranch();
     channel?.clear();
     files.restore(ctx.sessionManager.getBranch());
   });

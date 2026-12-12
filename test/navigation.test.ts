@@ -35,3 +35,27 @@ test('rapid changes supersede old previews, not explicit opens', async () => {
   await done.promise;
   assert.deepEqual(calls, ['first','keep','last']);
 });
+
+test('recent locations omit failures, duplicates, and late completions from other branches', async () => {
+  const errors: string[] = [];
+  const pending = Promise.withResolvers<void>();
+  const nav = new Navigation(async ref => {
+    if (ref.path === 'missing') throw new Error('missing');
+    if (ref.path === 'slow') await pending.promise;
+  }, message => errors.push(message));
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  const first = { path: 'one', line: 1 };
+  const second = { path: 'one', line: 14 };
+  nav.go(first, 'preview');
+  nav.go(second, 'open');
+  nav.go(first, 'open');
+  nav.go({ path: 'missing' }, 'preview');
+  await tick();
+  assert.deepEqual(nav.recent(), [first, second]);
+  assert.deepEqual(errors, ['missing']);
+  nav.go({ path: 'slow' }, 'preview');
+  nav.resetBranch();
+  pending.resolve();
+  await tick();
+  assert.deepEqual(nav.recent(), []);
+});
